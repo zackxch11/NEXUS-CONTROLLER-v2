@@ -1,0 +1,159 @@
+package com.nexus.controller
+
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.*
+import androidx.lifecycle.lifecycleScope
+import com.nexus.controller.calibration.CalibrationScreen
+import com.nexus.controller.controller.*
+import com.nexus.controller.haptics.HapticControlEvent
+import com.nexus.controller.haptics.HapticsSettingsScreen
+import com.nexus.controller.haptics.NexusHapticEngine
+import com.nexus.controller.networking.BluetoothTransportClient
+import com.nexus.controller.networking.ConnectionScreen
+import com.nexus.controller.networking.NexusWebSocketClient
+import com.nexus.controller.profiles.DefaultProfiles
+import com.nexus.controller.profiles.ProfilesScreen
+import com.nexus.controller.settings.AppSettings
+import com.nexus.controller.settings.SettingsScreen
+import com.nexus.controller.themes.NexusThemeId
+import com.nexus.controller.themes.NexusThemes
+import com.nexus.controller.themes.ThemeSelectorScreen
+
+class MainActivity : ComponentActivity() {
+    private lateinit var hapticEngine: NexusHapticEngine
+    private lateinit var wsClient: NexusWebSocketClient
+    private lateinit var btClient: BluetoothTransportClient
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        hapticEngine = NexusHapticEngine(this)
+        btClient = BluetoothTransportClient(this, lifecycleScope)
+
+        var allProfiles by mutableStateOf(DefaultProfiles.all())
+        var currentProfile by mutableStateOf(allProfiles.first())
+        var currentStyle by mutableStateOf(ControllerStyle.ELITE_3D)
+        var appSettings by mutableStateOf(AppSettings())
+
+        wsClient = NexusWebSocketClient(
+            scope = lifecycleScope,
+            onConnectedHaptic = { hapticEngine.trigger(HapticControlEvent.CONNECTED, currentProfile.haptics) },
+            onDisconnectedHaptic = { hapticEngine.trigger(HapticControlEvent.DISCONNECTED, currentProfile.haptics) }
+        )
+
+        setContent {
+            val palette = NexusThemes.getPalette(appSettings.themeId, appSettings.customAccentArgb)
+            val telemetry by wsClient.telemetry.collectAsState()
+            val btConnected by btClient.connected.collectAsState()
+            val btStatus by btClient.status.collectAsState()
+            var screen by remember { mutableStateOf("gamepad") }
+            val (batteryPct, charging) = remember { readBatteryStatus() }
+
+            when (screen) {
+                "gamepad" -> GamepadScreen(
+                    profile = currentProfile,
+                    style = currentStyle,
+                    palette = palette,
+                    telemetry = telemetry,
+                    btConnected = btConnected,
+                    batteryPercent = batteryPct,
+                    isCharging = charging,
+                    hapticEngine = hapticEngine,
+                    onStateChanged = { state ->
+                        if (btConnected) btClient.sendGamepadState(state)
+                        wsClient.sendGamepadState(state)
+                    },
+                    onOpenMenu = { screen = it }
+                )
+                "connect" -> ConnectionScreen(
+                    telemetry = telemetry,
+                    btStatus = btStatus,
+                    btDevices = remember { btClient.getPairedDevices() },
+                    palette = palette,
+                    onConnectWifi = { wsClient.connect(it, batteryPct, charging, appSettings.autoReconnect) },
+                    onDisconnectWifi = { wsClient.sendNeutralAndDisconnect() },
+                    onConnectBt = { btClient.connect(it) },
+                    onDisconnectBt = { btClient.disconnect() },
+                    onBack = { screen = "gamepad" }
+                )
+                "layout" -> LayoutEditorScreen(
+                    currentStyle = currentStyle,
+                    layout = currentProfile.landscapeLayout,
+                    palette = palette,
+                    onSelectStyle = { currentStyle = it },
+                    onUpdate = { currentProfile = currentProfile.copy(landscapeLayout = it) },
+                    onBack = { screen = "gamepad" }
+                )
+                "mapping" -> ButtonMappingScreen(
+                    mapping = currentProfile.mapping,
+                    palette = palette,
+                    onUpdate = { currentProfile = currentProfile.copy(mapping = it) },
+                    onBack = { screen = "gamepad" }
+                )
+                "calibration" -> CalibrationScreen(
+                    leftStick = currentProfile.leftStick,
+                    rightStick = currentProfile.rightStick,
+                    palette = palette,
+                    onSave = { l, r -> currentProfile = currentProfile.copy(leftStick = l, rightStick = r) },
+                    onBack = { screen = "gamepad" }
+                )
+                "haptics" -> HapticsSettingsScreen(
+                    config = currentProfile.haptics,
+                    engine = hapticEngine,
+                    palette = palette,
+                    onUpdate = { currentProfile = currentProfile.copy(haptics = it) },
+                    onBack = { screen = "gamepad" }
+                )
+                "profiles" -> ProfilesScreen(
+                    profiles = allProfiles,
+                    activeId = currentProfile.id,
+                    palette = palette,
+                    onSelect = { currentProfile = it; screen = "gamepad" },
+                    onDuplicate = { src ->
+                        val copy = src.copy(id = "custom_${System.currentTimeMillis()}", name = "${src.name} Copy")
+                        allProfiles = allProfiles + copy
+                    },
+                    onBack = { screen = "gamepad" }
+                )
+                "settings" -> SettingsScreen(
+                    settings = appSettings,
+                    palette = palette,
+                    onUpdate = { appSettings = it },
+                    onBack = { screen = "gamepad" }
+                )
+                "themes" -> ThemeSelectorScreen(
+                    currentTheme = appSettings.themeId,
+                    customAccentArgb = appSettings.customAccentArgb,
+                    palette = palette,
+                    onSelectTheme = { t, argb -> appSettings = appSettings.copy(themeId = t, customAccentArgb = argb) },
+                    onBack = { screen = "gamepad" }
+                )
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::wsClient.isInitialized) wsClient.sendGamepadState(GamepadState.NEUTRAL)
+        if (::btClient.isInitialized) btClient.sendGamepadState(GamepadState.NEUTRAL)
+    }
+
+    override fun onDestroy() {
+        if (::wsClient.isInitialized) wsClient.sendNeutralAndDisconnect()
+        if (::btClient.isInitialized) btClient.disconnect()
+        super.onDestroy()
+    }
+
+    private fun readBatteryStatus(): Pair<Int, Boolean> {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) ?: 100
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        return ((level * 100) / scale.coerceAtLeast(1)) to charging
+    }
+}

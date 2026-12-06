@@ -1,0 +1,52 @@
+<UserControl x:Class="NexusReceiver.ControllerTester.ControllerTesterView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="Live Xbox Controller Tester" FontSize="24" FontWeight="Bold" Margin="0,0,0,12"/>
+        <TextBlock x:Name="TxtTelemetry" Text="Rate: 0 Hz | Latency: -- ms | Buttons Mask: 0x0000" FontSize="14" Foreground="{StaticResource NexusIce}" Margin="0,0,0,18"/>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Stick & Triggers -->
+            <Border Grid.Column="0" Background="{StaticResource NexusCard}" CornerRadius="12" Padding="16" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="LEFT ANALOG &amp; LT" FontWeight="SemiBold" Foreground="{StaticResource NexusCyan}"/>
+                    <Canvas x:Name="CanvasLeftStick" Width="160" Height="160" Background="#0D1420" Margin="0,10">
+                        <Ellipse Width="156" Height="156" Canvas.Left="2" Canvas.Top="2" Stroke="#2A3E5E" StrokeThickness="2"/>
+                        <Ellipse x:Name="DotLeftStick" Width="18" Height="18" Canvas.Left="71" Canvas.Top="71" Fill="#00E5FF"/>
+                    </Canvas>
+                    <TextBlock x:Name="TxtLeftStick" Text="LX: 0.000  LY: 0.000"/>
+                    <TextBlock x:Name="TxtLt" Text="LT: 0%" Margin="0,8,0,2"/>
+                    <ProgressBar x:Name="BarLt" Height="12" Minimum="0" Maximum="100" Foreground="#00E5FF"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Right Stick & Triggers -->
+            <Border Grid.Column="1" Background="{StaticResource NexusCard}" CornerRadius="12" Padding="16" Margin="4,0">
+                <StackPanel>
+                    <TextBlock Text="RIGHT ANALOG &amp; RT" FontWeight="SemiBold" Foreground="{StaticResource NexusCyan}"/>
+                    <Canvas x:Name="CanvasRightStick" Width="160" Height="160" Background="#0D1420" Margin="0,10">
+                        <Ellipse Width="156" Height="156" Canvas.Left="2" Canvas.Top="2" Stroke="#2A3E5E" StrokeThickness="2"/>
+                        <Ellipse x:Name="DotRightStick" Width="18" Height="18" Canvas.Left="71" Canvas.Top="71" Fill="#00E5FF"/>
+                    </Canvas>
+                    <TextBlock x:Name="TxtRightStick" Text="RX: 0.000  RY: 0.000"/>
+                    <TextBlock x:Name="TxtRt" Text="RT: 0%" Margin="0,8,0,2"/>
+                    <ProgressBar x:Name="BarRt" Height="12" Minimum="0" Maximum="100" Foreground="#00E5FF"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Digital Buttons -->
+            <Border Grid.Column="2" Background="{StaticResource NexusCard}" CornerRadius="12" Padding="16" Margin="8,0,0,0">
+                <StackPanel>
+                    <TextBlock Text="DIGITAL BUTTONS" FontWeight="SemiBold" Foreground="{StaticResource NexusCyan}" Margin="0,0,0,10"/>
+                    <TextBlock x:Name="TxtActiveButtons" Text="Pressed: None" TextWrapping="Wrap" FontSize="15" Foreground="{StaticResource NexusText}"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </StackPanel>
+</UserControl>

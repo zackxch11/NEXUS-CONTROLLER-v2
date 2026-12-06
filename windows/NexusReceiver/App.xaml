@@ -1,0 +1,16 @@
+<Application x:Class="NexusReceiver.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <SolidColorBrush x:Key="NexusBg" Color="#0B0F17"/>
+        <SolidColorBrush x:Key="NexusSurface" Color="#121926"/>
+        <SolidColorBrush x:Key="NexusCard" Color="#182235"/>
+        <SolidColorBrush x:Key="NexusBorder" Color="#263650"/>
+        <SolidColorBrush x:Key="NexusCyan" Color="#00E5FF"/>
+        <SolidColorBrush x:Key="NexusIce" Color="#7CEBFF"/>
+        <SolidColorBrush x:Key="NexusText" Color="#F0F6FC"/>
+        <SolidColorBrush x:Key="NexusMuted" Color="#8EA0B8"/>
+    </Application.Resources>
+</Application>

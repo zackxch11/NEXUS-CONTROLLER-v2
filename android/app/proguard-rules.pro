@@ -1,0 +1,3 @@
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class com.nexus.controller.networking.** { *; }
+-keep class com.nexus.controller.profiles.** { *; }
