@@ -38,7 +38,7 @@ fun CalibrationScreen(
             TextButton(onClick = onBack, modifier = Modifier.align(Alignment.Start)) { Text("Back", color = palette.accent) }
             Text("Live Calibration", color = palette.textPrimary, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-           AnalogThumbstick(150.dp, palette, active) { x, y -> liveX = x; liveY = y }
+            AnalogThumbstick(size = 150.dp, palette = palette, stickConfig = active) { x, y -> liveX = x; liveY = y }
             Spacer(Modifier.height(10.dp))
             Text("X: ${"%.3f".format(liveX)} | Y: ${"%.3f".format(liveY)}", color = palette.accent, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
