@@ -1,12 +1,12 @@
 [Setup]
 AppName=NEXUS Receiver
-AppVersion=2.0.0
+AppVersion=3.0.0
 AppPublisher=NEXUS Controller
 DefaultDirName={autopf}\NEXUS Controller\Receiver
 DefaultGroupName=NEXUS Controller
 SetupIconFile=..\Assets\nexus.ico
 OutputDir=..\..\..\dist\windows
-OutputBaseFilename=NEXUS-Receiver-Setup-2.0.0-x64
+OutputBaseFilename=NEXUS-Receiver-Setup-3.0.0-x64
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible

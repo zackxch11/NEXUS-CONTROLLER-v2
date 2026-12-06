@@ -13,10 +13,12 @@ public partial class MainWindow : Window
     private readonly IVirtualGamepadBackend _backend;
     private readonly PairingSecurityService _security = new();
     private readonly NexusWebSocketServer _server;
+    private readonly BluetoothReceiverServer _btServer;
     private readonly ProfileDatabase _db = new();
     private readonly NotifyIcon _trayIcon;
     private bool _minimizeToTray = true;
     private bool _exiting;
+    private long _lastUiTick;
 
     public MainWindow()
     {
@@ -24,8 +26,6 @@ public partial class MainWindow : Window
 
         var driverReport = DriverStatusService.Inspect();
 
-        // Auto-select best available real Virtual Xbox 360 driver:
-        // 1. Free open-source VIIPER (USB/IP) -> 2. LizardByte libvirtualhid -> 3. Diagnostic Loopback
         var viiper = new ViiperXboxBackend();
         if (viiper.Connect())
         {
@@ -50,23 +50,42 @@ public partial class MainWindow : Window
 
         TxtSidebarDriver.Text = $"{_backend.DisplayName}\n{_backend.StatusMessage}";
 
-        _server = new NexusWebSocketServer(_backend, _security, timeoutMs: 500);
-        _server.InputReceived += state => Dispatcher.Invoke(() => ViewTester.UpdateState(state, _server.ConnectedDevice));
-        _server.ConnectionChanged += device => Dispatcher.Invoke(() =>
+        void OnInput(GamepadInputState state)
+        {
+            long now = Environment.TickCount64;
+            if (now - Interlocked.Read(ref _lastUiTick) < 33) return;
+            Interlocked.Exchange(ref _lastUiTick, now);
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (ViewTester.Visibility == Visibility.Visible)
+                    ViewTester.UpdateState(state, _server.ConnectedDevice);
+            });
+        }
+
+        void OnConn(ConnectedDeviceInfo? device) => Dispatcher.BeginInvoke(() =>
         {
             ViewDashboard.UpdateConnection(device, _backend);
             if (device is not null)
                 _db.RecordConnection(device.DeviceName, device.RemoteIp, device.ConnectedAtUtc, 0);
         });
-        _server.LogEvent += msg => Dispatcher.Invoke(() => ViewSettings.AppendLog(msg));
 
-        ViewDashboard.Bind(_server, _security, _backend, driverReport);
+        _server = new NexusWebSocketServer(_backend, _security, timeoutMs: 500);
+        _server.InputReceived += OnInput;
+        _server.ConnectionChanged += OnConn;
+        _server.LogEvent += msg => Dispatcher.BeginInvoke(() => ViewSettings.AppendLog(msg));
+
+        _btServer = new BluetoothReceiverServer(_backend, timeoutMs: 800);
+        _btServer.InputReceived += OnInput;
+        _btServer.ConnectionChanged += OnConn;
+        _btServer.LogEvent += msg => Dispatcher.BeginInvoke(() => ViewSettings.AppendLog(msg));
+
+        ViewDashboard.Bind(_server, _btServer, _security, _backend, driverReport);
         ViewSettings.Bind(_db, minimize => _minimizeToTray = minimize);
 
         string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "nexus.ico");
         _trayIcon = new NotifyIcon
         {
-            Text = "NEXUS Receiver v2.0",
+            Text = "NEXUS Receiver v3.1",
             Icon = File.Exists(icoPath) ? new System.Drawing.Icon(icoPath) : System.Drawing.SystemIcons.Application,
             Visible = true
         };
@@ -92,6 +111,8 @@ public partial class MainWindow : Window
     public void ForceSafeShutdown()
     {
         _server.Stop();
+        _btServer.Stop();
+        _btServer.Dispose();
         _backend.ResetNeutral();
         _backend.Dispose();
         _trayIcon.Visible = false;

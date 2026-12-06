@@ -3,11 +3,15 @@ package com.nexus.controller.controller
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,8 +24,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexus.controller.haptics.HapticControlEvent
@@ -30,7 +36,14 @@ import com.nexus.controller.networking.ConnectionStatus
 import com.nexus.controller.networking.ConnectionTelemetry
 import com.nexus.controller.profiles.ControllerProfile
 import com.nexus.controller.themes.NexusPalette
+import kotlin.math.roundToInt
 
+/**
+ * Clean, uncluttered Xbox Series X|S 3D controller screen.
+ * - Single minimal Settings gear icon in top-right (all menus live in the vertical Settings window)
+ * - Authentic center cluster: Guide/NEXUS button + 3 iconic small center buttons (View, Share, Menu)
+ * - Supports live Drag-and-Drop repositioning when editLayoutMode = true!
+ */
 @Composable
 fun GamepadScreen(
     profile: ControllerProfile,
@@ -39,10 +52,12 @@ fun GamepadScreen(
     telemetry: ConnectionTelemetry,
     btConnected: Boolean,
     batteryPercent: Int,
-    isCharging: Boolean,
     hapticEngine: NexusHapticEngine,
+    editLayoutMode: Boolean = false,
+    onUpdateLayout: (ControllerLayoutConfig) -> Unit = {},
+    onExitEditLayout: () -> Unit = {},
     onStateChanged: (GamepadState) -> Unit,
-    onOpenMenu: (String) -> Unit
+    onOpenSettings: () -> Unit
 ) {
     var pressedMask by remember { mutableIntStateOf(0) }
     var lx by remember { mutableFloatStateOf(0f) }
@@ -51,11 +66,16 @@ fun GamepadScreen(
     var ry by remember { mutableFloatStateOf(0f) }
     var lt by remember { mutableFloatStateOf(0f) }
     var rt by remember { mutableFloatStateOf(0f) }
-    var showQuickMenu by remember { mutableStateOf(false) }
 
-    fun emitState() = onStateChanged(GamepadState(pressedMask, lx, ly, rx, ry, lt, rt))
+    val layout = profile.landscapeLayout
+    val placements = layout.placements
+
+    fun emitState() {
+        if (!editLayoutMode) onStateChanged(GamepadState(pressedMask, lx, ly, rx, ry, lt, rt))
+    }
 
     fun setButton(rawMask: Int, down: Boolean, haptic: HapticControlEvent) {
+        if (editLayoutMode) return
         val mapped = profile.mapping.resolveMask(rawMask)
         val next = if (down) (pressedMask or mapped) else (pressedMask and mapped.inv())
         if (next != pressedMask) {
@@ -72,204 +92,278 @@ fun GamepadScreen(
         ControllerStyle.RACING_PRO -> Brush.horizontalGradient(listOf(palette.surface, palette.background, palette.surface))
     }
 
-    val leftStickDp = when (style) {
-        ControllerStyle.RACING_PRO -> 166.dp
-        ControllerStyle.MINIMAL_PRO -> 136.dp
-        else -> 144.dp
-    } * profile.landscapeLayout.joystickScale
+    val leftStickDp = (if (style == ControllerStyle.RACING_PRO) 156f else 136f) * layout.joystickScale
+    val rightStickDp = (if (style == ControllerStyle.MINIMAL_PRO) 144f else 128f) * layout.joystickScale
+    val faceBtnDp = 50f * layout.buttonScale
+    val controlAlpha = layout.globalAlpha.coerceIn(0.25f, 1.0f)
 
-    val rightStickDp = when (style) {
-        ControllerStyle.MINIMAL_PRO -> 152.dp
-        ControllerStyle.RACING_PRO -> 114.dp
-        else -> 132.dp
-    } * profile.landscapeLayout.joystickScale
-
-    val faceBtnDp = (54f * profile.landscapeLayout.buttonScale).dp
-    val controlAlpha = profile.landscapeLayout.globalAlpha.coerceIn(0.25f, 1.0f)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgBrush)
-            .padding(10.dp)
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().background(bgBrush)
     ) {
-        // Top Shoulder Row (LB/LT — Center NEXUS HUD — RT/RB)
-        Row(
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).alpha(controlAlpha),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TactilePillButton("LB", palette, style, (pressedMask and XboxButtonMask.LB) != 0) {
-                    setButton(XboxButtonMask.LB, it, HapticControlEvent.BUMPER)
-                }
-                AnalogTriggerSlider(
-                    label = if (style == ControllerStyle.RACING_PRO) "BRAKE LT" else "LT",
-                    width = if (style == ControllerStyle.RACING_PRO) 128.dp else 90.dp,
-                    palette = palette,
-                    style = style,
-                    value = lt
-                ) { raw ->
-                    val processed = AnalogMathEngine.processTrigger(raw, profile.leftTrigger)
-                    if (lt == 0f && processed > 0.1f) hapticEngine.trigger(HapticControlEvent.TRIGGER, profile.haptics)
-                    lt = processed
-                    emitState()
-                }
-            }
+        val density = LocalDensity.current
+        val maxW = with(density) { maxWidth.toPx() }
+        val maxH = with(density) { maxHeight.toPx() }
 
-            // Center NEXUS Glassmorphic HUD
-            Row(
+        @Composable
+        fun DraggableControl(id: String, content: @Composable () -> Unit) {
+            val defaultMap = ControllerLayoutConfig.defaultLandscapePlacements()
+            val pos = placements[id] ?: defaultMap[id] ?: ControlPlacement(0.4f, 0.4f)
+            val effectiveX = if (layout.leftHanded) (0.82f - pos.xFraction).coerceIn(0.01f, 0.88f) else pos.xFraction
+            var px by remember(id, pos, layout.leftHanded) { mutableFloatStateOf(effectiveX * maxW) }
+            var py by remember(id, pos) { mutableFloatStateOf(pos.yFraction * maxH) }
+
+            Box(
                 modifier = Modifier
-                    .shadow(8.dp, RoundedCornerShape(16.dp))
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.glassSurface)
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .offset { IntOffset(px.roundToInt(), py.roundToInt()) }
+                    .alpha(controlAlpha)
+                    .then(
+                        if (editLayoutMode) {
+                            Modifier
+                                .border(1.5.dp, palette.accent, RoundedCornerShape(14.dp))
+                                .pointerInput(id) {
+                                    detectDragGestures(
+                                        onDragEnd = {
+                                            val newMap = placements.toMutableMap()
+                                            val nx = (px / maxW).coerceIn(0.01f, 0.88f)
+                                            val ny = (py / maxH).coerceIn(0.01f, 0.85f)
+                                            newMap[id] = pos.copy(xFraction = nx, yFraction = ny)
+                                            onUpdateLayout(layout.copy(placements = newMap))
+                                        }
+                                    ) { change, drag ->
+                                        change.consume()
+                                        px = (px + drag.x).coerceIn(0f, maxW - 80f)
+                                        py = (py + drag.y).coerceIn(0f, maxH - 80f)
+                                    }
+                                }
+                                .padding(4.dp)
+                        } else Modifier
+                    )
             ) {
-                Text("NEXUS", color = palette.accent, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                val statusLabel = when {
-                    btConnected -> "BT LIVE"
-                    telemetry.status == ConnectionStatus.CONNECTED -> "WIFI ${telemetry.latencyMs.toInt()}ms"
-                    else -> telemetry.status.name
-                }
-                val isLive = btConnected || telemetry.status == ConnectionStatus.CONNECTED
-                Text(statusLabel, color = if (isLive) Color(0xFF00E676) else palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("${batteryPercent}%${if (isCharging) "+" else ""}", color = if (batteryPercent <= 15) Color(0xFFFF5252) else palette.textPrimary, fontSize = 11.sp)
-                TextButton(onClick = { onOpenMenu("connect") }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text("Connect", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                TextButton(onClick = { showQuickMenu = !showQuickMenu }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text("Customize ▾", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                content()
+            }
+        }
+
+        // LB / LT / RT / RB
+        DraggableControl("lb") {
+            TactilePillButton("LB", palette, style, (pressedMask and XboxButtonMask.LB) != 0) {
+                setButton(XboxButtonMask.LB, it, HapticControlEvent.BUMPER)
+            }
+        }
+        DraggableControl("lt") {
+            AnalogTriggerSlider(
+                label = if (style == ControllerStyle.RACING_PRO) "BRAKE" else "LT",
+                width = if (style == ControllerStyle.RACING_PRO) 124.dp else 94.dp,
+                palette = palette, style = style, value = lt
+            ) { raw ->
+                if (!editLayoutMode) {
+                    val p = AnalogMathEngine.processTrigger(raw, profile.leftTrigger)
+                    if (lt == 0f && p > 0.1f) hapticEngine.trigger(HapticControlEvent.TRIGGER, profile.haptics)
+                    lt = p; emitState()
                 }
             }
+        }
+        DraggableControl("rt") {
+            AnalogTriggerSlider(
+                label = if (style == ControllerStyle.RACING_PRO) "GAS" else "RT",
+                width = if (style == ControllerStyle.RACING_PRO) 124.dp else 94.dp,
+                palette = palette, style = style, value = rt
+            ) { raw ->
+                if (!editLayoutMode) {
+                    val p = AnalogMathEngine.processTrigger(raw, profile.rightTrigger)
+                    if (rt == 0f && p > 0.1f) hapticEngine.trigger(HapticControlEvent.TRIGGER, profile.haptics)
+                    rt = p; emitState()
+                }
+            }
+        }
+        DraggableControl("rb") {
+            TactilePillButton("RB", palette, style, (pressedMask and XboxButtonMask.RB) != 0) {
+                setButton(XboxButtonMask.RB, it, HapticControlEvent.BUMPER)
+            }
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AnalogTriggerSlider(
-                    label = if (style == ControllerStyle.RACING_PRO) "GAS RT" else "RT",
-                    width = if (style == ControllerStyle.RACING_PRO) 128.dp else 90.dp,
+        // Center Xbox Series X|S Cluster: Glowing NEXUS Guide + 3 Iconic Small White/Clean Center Buttons (View, Share, Menu)
+        DraggableControl("center") {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Iconic Xbox / NEXUS Guide Sphere
+                TactileRoundButton(
+                    label = "N",
+                    size = 46.dp,
                     palette = palette,
                     style = style,
-                    value = rt
-                ) { raw ->
-                    val processed = AnalogMathEngine.processTrigger(raw, profile.rightTrigger)
-                    if (rt == 0f && processed > 0.1f) hapticEngine.trigger(HapticControlEvent.TRIGGER, profile.haptics)
-                    rt = processed
-                    emitState()
+                    pressed = (pressedMask and XboxButtonMask.GUIDE) != 0,
+                    accentOverride = palette.accent,
+                    isCenterWhiteButton = false
+                ) { setButton(XboxButtonMask.GUIDE, it, HapticControlEvent.MENU_INTERACTION) }
+
+                // View (left) & Menu (right) small circular buttons
+                Row(horizontalArrangement = Arrangement.spacedBy(34.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TactileRoundButton(
+                        label = "⧉",
+                        size = 32.dp,
+                        palette = palette,
+                        style = style,
+                        pressed = (pressedMask and XboxButtonMask.BACK) != 0,
+                        isCenterWhiteButton = true
+                    ) { setButton(XboxButtonMask.BACK, it, HapticControlEvent.MENU_INTERACTION) }
+
+                    TactileRoundButton(
+                        label = "☰",
+                        size = 32.dp,
+                        palette = palette,
+                        style = style,
+                        pressed = (pressedMask and XboxButtonMask.START) != 0,
+                        isCenterWhiteButton = true
+                    ) { setButton(XboxButtonMask.START, it, HapticControlEvent.MENU_INTERACTION) }
                 }
-                TactilePillButton("RB", palette, style, (pressedMask and XboxButtonMask.RB) != 0) {
-                    setButton(XboxButtonMask.RB, it, HapticControlEvent.BUMPER)
+
+                // Iconic Xbox Series Share / Capture small pill button in the middle-bottom
+                Box(
+                    modifier = Modifier
+                        .width(38.dp).height(24.dp)
+                        .shadow(4.dp, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (palette.isLight) Color(0xFFFFFFFF) else Color(0xFFEAEFF5))
+                        .border(1.dp, Color(0xFFB8C2CF), RoundedCornerShape(12.dp))
+                        .clickable { hapticEngine.trigger(HapticControlEvent.MENU_INTERACTION, profile.haptics) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("⬆", color = Color(0xFF1E242D), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // Left Analog Stick + L3 / View
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 14.dp).alpha(controlAlpha),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AnalogThumbstick(leftStickDp, palette, style, profile.leftStick) { x, y -> lx = x; ly = y; emitState() }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TactileRoundButton("L3", 40.dp, palette, style, (pressedMask and XboxButtonMask.L3) != 0) {
+        // Left Analog Stick + L3
+        DraggableControl("left_stick") {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AnalogThumbstick(size = leftStickDp.dp, palette = palette, style = style, stickConfig = profile.leftStick) { x, y ->
+                    if (!editLayoutMode) { lx = x; ly = y; emitState() }
+                }
+                TactileRoundButton("L3", 34.dp, palette, style, (pressedMask and XboxButtonMask.L3) != 0, isCenterWhiteButton = palette.isLight) {
                     setButton(XboxButtonMask.L3, it, HapticControlEvent.STICK_CLICK)
                 }
-                TactileRoundButton("VIEW", 46.dp, palette, style, (pressedMask and XboxButtonMask.BACK) != 0) {
-                    setButton(XboxButtonMask.BACK, it, HapticControlEvent.MENU_INTERACTION)
+            }
+        }
+
+        // Authentic Faceted 3D Xbox Hybrid D-Pad
+        DraggableControl("dpad") {
+            Box(
+                modifier = Modifier
+                    .size(124.dp)
+                    .shadow(8.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFF282D36), palette.stickDish, Color(0xFF0A0C10))))
+                    .border(1.5.dp, palette.border, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    DpadSegment("▲", (pressedMask and XboxButtonMask.DPAD_UP) != 0, palette.accent) { setButton(XboxButtonMask.DPAD_UP, it, HapticControlEvent.DPAD) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        DpadSegment("◀", (pressedMask and XboxButtonMask.DPAD_LEFT) != 0, palette.accent) { setButton(XboxButtonMask.DPAD_LEFT, it, HapticControlEvent.DPAD) }
+                        DpadSegment("▶", (pressedMask and XboxButtonMask.DPAD_RIGHT) != 0, palette.accent) { setButton(XboxButtonMask.DPAD_RIGHT, it, HapticControlEvent.DPAD) }
+                    }
+                    DpadSegment("▼", (pressedMask and XboxButtonMask.DPAD_DOWN) != 0, palette.accent) { setButton(XboxButtonMask.DPAD_DOWN, it, HapticControlEvent.DPAD) }
                 }
             }
         }
 
-        // D-Pad Cluster
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 192.dp, bottom = 14.dp).alpha(controlAlpha),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            TactileRoundButton("▲", 42.dp, palette, style, (pressedMask and XboxButtonMask.DPAD_UP) != 0) {
-                setButton(XboxButtonMask.DPAD_UP, it, HapticControlEvent.DPAD)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
-                TactileRoundButton("◀", 42.dp, palette, style, (pressedMask and XboxButtonMask.DPAD_LEFT) != 0) {
-                    setButton(XboxButtonMask.DPAD_LEFT, it, HapticControlEvent.DPAD)
+        // Right Stick + R3
+        DraggableControl("right_stick") {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AnalogThumbstick(size = rightStickDp.dp, palette = palette, style = style, stickConfig = profile.rightStick) { x, y ->
+                    if (!editLayoutMode) { rx = x; ry = y; emitState() }
                 }
-                TactileRoundButton("▶", 42.dp, palette, style, (pressedMask and XboxButtonMask.DPAD_RIGHT) != 0) {
-                    setButton(XboxButtonMask.DPAD_RIGHT, it, HapticControlEvent.DPAD)
-                }
-            }
-            TactileRoundButton("▼", 42.dp, palette, style, (pressedMask and XboxButtonMask.DPAD_DOWN) != 0) {
-                setButton(XboxButtonMask.DPAD_DOWN, it, HapticControlEvent.DPAD)
-            }
-        }
-
-        // Right Stick + Menu / R3
-        Column(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 192.dp, bottom = 14.dp).alpha(controlAlpha),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AnalogThumbstick(rightStickDp, palette, style, profile.rightStick) { x, y -> rx = x; ry = y; emitState() }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TactileRoundButton("MENU", 46.dp, palette, style, (pressedMask and XboxButtonMask.START) != 0) {
-                    setButton(XboxButtonMask.START, it, HapticControlEvent.MENU_INTERACTION)
-                }
-                TactileRoundButton("R3", 40.dp, palette, style, (pressedMask and XboxButtonMask.R3) != 0) {
+                TactileRoundButton("R3", 34.dp, palette, style, (pressedMask and XboxButtonMask.R3) != 0, isCenterWhiteButton = palette.isLight) {
                     setButton(XboxButtonMask.R3, it, HapticControlEvent.STICK_CLICK)
                 }
             }
         }
 
-        // A / B / X / Y Face Buttons
-        Column(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 22.dp).alpha(controlAlpha),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            TactileRoundButton("Y", faceBtnDp, palette, style, (pressedMask and XboxButtonMask.Y) != 0, Color(0xFFFFC107)) {
-                setButton(XboxButtonMask.Y, it, HapticControlEvent.BUTTON_Y)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(38.dp)) {
-                TactileRoundButton("X", faceBtnDp, palette, style, (pressedMask and XboxButtonMask.X) != 0, Color(0xFF2196F3)) {
-                    setButton(XboxButtonMask.X, it, HapticControlEvent.BUTTON_X)
+        // Authentic Glossy Black 3D ABXY Domes with Vivid Xbox Colors
+        DraggableControl("face_abxy") {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                TactileRoundButton("Y", faceBtnDp.dp, palette, style, (pressedMask and XboxButtonMask.Y) != 0, Color(0xFFFFC107), isXboxFace = true) {
+                    setButton(XboxButtonMask.Y, it, HapticControlEvent.BUTTON_Y)
                 }
-                TactileRoundButton("B", faceBtnDp, palette, style, (pressedMask and XboxButtonMask.B) != 0, Color(0xFFF44336)) {
-                    setButton(XboxButtonMask.B, it, HapticControlEvent.BUTTON_B)
+                Row(horizontalArrangement = Arrangement.spacedBy(38.dp)) {
+                    TactileRoundButton("X", faceBtnDp.dp, palette, style, (pressedMask and XboxButtonMask.X) != 0, Color(0xFF2196F3), isXboxFace = true) {
+                        setButton(XboxButtonMask.X, it, HapticControlEvent.BUTTON_X)
+                    }
+                    TactileRoundButton("B", faceBtnDp.dp, palette, style, (pressedMask and XboxButtonMask.B) != 0, Color(0xFFEF4444), isXboxFace = true) {
+                        setButton(XboxButtonMask.B, it, HapticControlEvent.BUTTON_B)
+                    }
                 }
-            }
-            TactileRoundButton("A", faceBtnDp, palette, style, (pressedMask and XboxButtonMask.A) != 0, Color(0xFF4CAF50)) {
-                setButton(XboxButtonMask.A, it, HapticControlEvent.BUTTON_A)
+                TactileRoundButton("A", faceBtnDp.dp, palette, style, (pressedMask and XboxButtonMask.A) != 0, Color(0xFF22C55E), isXboxFace = true) {
+                    setButton(XboxButtonMask.A, it, HapticControlEvent.BUTTON_A)
+                }
             }
         }
 
-        // Quick Customization Overlay Hub (All 8 Screens Accessible in 1 Tap)
-        if (showQuickMenu) {
-            Box(
+        // Single Clean Floating Settings Gear Button + Tiny Status Dot (Zero Clutter!)
+        if (!editLayoutMode) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 12.dp)
+                    .shadow(6.dp, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(palette.glassSurface)
+                    .border(1.dp, palette.border, RoundedCornerShape(22.dp))
+                    .clickable { onOpenSettings() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val isLive = btConnected || telemetry.status == ConnectionStatus.CONNECTED
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (isLive) Color(0xFF22C55E) else Color(0xFFEF4444)))
+                Text("${batteryPercent}%", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+            }
+        } else {
+            // Drag-and-drop edit mode bar
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 56.dp)
-                    .shadow(16.dp, RoundedCornerShape(16.dp))
-                    .clip(RoundedCornerShape(16.dp))
+                    .padding(top = 10.dp)
+                    .shadow(10.dp, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(palette.surface)
-                    .border(1.5.dp, palette.accent, RoundedCornerShape(16.dp))
-                    .padding(12.dp)
+                    .border(1.5.dp, palette.accent, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "layout" to "3D Layouts",
-                        "themes" to "Themes",
-                        "calibration" to "Sticks",
-                        "mapping" to "Buttons",
-                        "haptics" to "Haptics",
-                        "profiles" to "Profiles",
-                        "settings" to "Settings"
-                    ).forEach { (route, title) ->
-                        FilledTonalButton(
-                            onClick = { showQuickMenu = false; onOpenMenu(route) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text(title, fontSize = 12.sp) }
-                    }
+                Text("Drag any stick or button to move it", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                TextButton(onClick = { onUpdateLayout(ControllerLayoutConfig()) }) { Text("Reset", color = palette.textMuted) }
+                Button(onClick = onExitEditLayout, colors = ButtonDefaults.buttonColors(containerColor = palette.accent)) {
+                    Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DpadSegment(symbol: String, pressed: Boolean, accent: Color, onPressChanged: (Boolean) -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(if (pressed) accent.copy(alpha = 0.85f) else Color.Transparent)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    onPressChanged(true)
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                    }
+                    onPressChanged(false)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(symbol, color = if (pressed) Color.Black else Color(0xFFCBD5E1), fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -316,42 +410,36 @@ fun AnalogThumbstick(
         val c = Offset(this.size.width / 2f, this.size.height / 2f)
         val r = this.size.minDimension / 2f
 
-        // Outer metallic well
+        // Outer anti-friction ring
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF070A10), palette.surface, palette.border),
-                center = c,
-                radius = r
+                colors = listOf(Color(0xFF0A0D12), palette.surface, palette.border),
+                center = c, radius = r
             ),
-            radius = r,
-            center = c
+            radius = r, center = c
         )
         drawCircle(
             color = if (style == ControllerStyle.NEON_CYBER) palette.accent else palette.border,
-            radius = r - 2f,
-            center = c,
-            style = Stroke(if (style == ControllerStyle.NEON_CYBER) 4f else 3f)
+            radius = r - 2f, center = c, style = Stroke(3.5f)
         )
 
-        // 3D Concave Thumbstick Cap
-        val knobCenter = Offset(c.x + knobX * r * 0.62f, c.y - knobY * r * 0.62f)
-        val knobR = r * 0.40f
-        if (style == ControllerStyle.ELITE_3D) {
-            drawCircle(color = Color.Black.copy(alpha = 0.55f), radius = knobR * 1.05f, center = Offset(knobCenter.x, knobCenter.y + 6f))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF34435A), Color(0xFF141C29), Color(0xFF0A0E16)),
-                    center = Offset(knobCenter.x - knobR * 0.25f, knobCenter.y - knobR * 0.25f),
-                    radius = knobR * 1.3f
-                ),
-                radius = knobR,
-                center = knobCenter
-            )
-            drawCircle(color = palette.accent, radius = knobR, center = knobCenter, style = Stroke(3f))
-            drawCircle(color = palette.accent.copy(alpha = 0.35f), radius = knobR * 0.55f, center = knobCenter, style = Stroke(2f))
-        } else {
-            drawCircle(color = palette.accent.copy(alpha = 0.85f), radius = knobR, center = knobCenter)
-        }
+        // Authentic 3D Concave Black Xbox Thumbstick
+        val knobCenter = Offset(c.x + knobX * r * 0.60f, c.y - knobY * r * 0.60f)
+        val knobR = r * 0.44f
+        drawCircle(color = Color.Black.copy(alpha = 0.45f), radius = knobR * 1.06f, center = Offset(knobCenter.x, knobCenter.y + 6f))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF3A414D), Color(0xFF1A1E24), Color(0xFF0C0E12)),
+                center = Offset(knobCenter.x - knobR * 0.2f, knobCenter.y - knobR * 0.2f),
+                radius = knobR * 1.25f
+            ),
+            radius = knobR, center = knobCenter
+        )
+        // Textured concave dish ring
+        drawCircle(
+            color = if (style == ControllerStyle.NEON_CYBER) palette.accent else Color(0xFF475569),
+            radius = knobR * 0.72f, center = knobCenter, style = Stroke(2.5f)
+        )
     }
 }
 
@@ -365,11 +453,11 @@ fun AnalogTriggerSlider(label: String, width: Dp, palette: NexusPalette, style: 
     )
     Box(
         modifier = Modifier
-            .width(width).height(42.dp)
-            .shadow(if (style == ControllerStyle.ELITE_3D) 6.dp else 0.dp, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
+            .width(width).height(38.dp)
+            .shadow(if (style == ControllerStyle.ELITE_3D) 5.dp else 0.dp, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(brush)
-            .border(1.5.dp, if (value > 0.05f) palette.accent else palette.border, RoundedCornerShape(12.dp))
+            .border(1.5.dp, if (value > 0.05f) palette.accent else palette.border, RoundedCornerShape(14.dp))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -385,24 +473,19 @@ fun AnalogTriggerSlider(label: String, width: Dp, palette: NexusPalette, style: 
             },
         contentAlignment = Alignment.Center
     ) {
-        Text("$label ${(value * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text("$label ${(value * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
     }
 }
 
 @Composable
 fun TactilePillButton(label: String, palette: NexusPalette, style: ControllerStyle, pressed: Boolean, onPressChanged: (Boolean) -> Unit) {
-    val bg = if (pressed) {
-        Brush.verticalGradient(listOf(palette.accent, palette.secondaryAccent))
-    } else {
-        Brush.verticalGradient(listOf(palette.surface, palette.background))
-    }
     Box(
         modifier = Modifier
-            .width(68.dp).height(42.dp)
-            .shadow(if (style == ControllerStyle.ELITE_3D && !pressed) 6.dp else 0.dp, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(1.5.dp, if (pressed) palette.accent else palette.border, RoundedCornerShape(12.dp))
+            .width(66.dp).height(38.dp)
+            .shadow(if (style == ControllerStyle.ELITE_3D && !pressed) 5.dp else 0.dp, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (pressed) palette.accent else palette.surface)
+            .border(1.5.dp, if (pressed) palette.accent else palette.border, RoundedCornerShape(14.dp))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -417,7 +500,7 @@ fun TactilePillButton(label: String, palette: NexusPalette, style: ControllerSty
             },
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = if (pressed) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold)
+        Text(label, color = if (pressed) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
     }
 }
 
@@ -429,24 +512,36 @@ fun TactileRoundButton(
     style: ControllerStyle,
     pressed: Boolean,
     accentOverride: Color? = null,
+    isXboxFace: Boolean = false,
+    isCenterWhiteButton: Boolean = false,
     onPressChanged: (Boolean) -> Unit
 ) {
     val activeColor = accentOverride ?: palette.accent
-    val domeBrush = if (pressed) {
-        Brush.radialGradient(listOf(activeColor, activeColor.copy(alpha = 0.7f)))
-    } else if (style == ControllerStyle.ELITE_3D) {
-        Brush.radialGradient(listOf(Color(0xFF2B384F), palette.surface, Color(0xFF0A0F18)))
-    } else {
-        Brush.radialGradient(listOf(palette.glassSurface, palette.surface))
+    val domeBrush = when {
+        pressed -> Brush.radialGradient(listOf(activeColor, activeColor.copy(alpha = 0.75f)))
+        isCenterWhiteButton -> Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE5EAF0)))
+        isXboxFace -> Brush.radialGradient(listOf(Color(0xFF333945), Color(0xFF15181F), Color(0xFF0A0C10)))
+        else -> Brush.radialGradient(listOf(palette.surface, palette.background))
+    }
+
+    val labelColor = when {
+        pressed -> Color.Black
+        isCenterWhiteButton -> Color(0xFF1E242D)
+        isXboxFace -> activeColor
+        else -> palette.textPrimary
     }
 
     Box(
         modifier = Modifier
             .size(size)
-            .shadow(if (style == ControllerStyle.ELITE_3D && !pressed) 8.dp else 0.dp, CircleShape)
+            .shadow(if (!pressed) 7.dp else 0.dp, CircleShape)
             .clip(CircleShape)
             .background(domeBrush)
-            .border(if (pressed) 2.5.dp else 1.5.dp, if (pressed) activeColor else activeColor.copy(alpha = 0.55f), CircleShape)
+            .border(
+                if (pressed) 2.5.dp else 1.2.dp,
+                if (pressed) activeColor else if (isCenterWhiteButton) Color(0xFFB8C2CF) else palette.border,
+                CircleShape
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -461,11 +556,6 @@ fun TactileRoundButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            label,
-            color = if (pressed) Color.Black else (accentOverride ?: palette.textPrimary),
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 14.sp
-        )
+        Text(label, color = labelColor, fontWeight = FontWeight.ExtraBold, fontSize = if (size < 36.dp) 12.sp else 16.sp)
     }
 }

@@ -32,6 +32,8 @@ class NexusWebSocketClient(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val seq = AtomicLong(1)
+    private var lastSendMs = 0L
+    private var lastSentButtons = -1
 
     private var ws: WebSocket? = null
     private var sessionToken: String? = null
@@ -59,9 +61,7 @@ class NexusWebSocketClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 _telemetry.value = ConnectionTelemetry(ConnectionStatus.PAIRING, message = "Authenticating PIN...")
                 val pairReq = buildJsonObject {
-                    put("v", 1)
-                    put("type", "pair_req")
-                    put("seq", seq.getAndIncrement())
+                    put("v", 1); put("type", "pair_req"); put("seq", seq.getAndIncrement())
                     put("ts", System.currentTimeMillis())
                     putJsonObject("payload") {
                         put("pin", target.pin)
@@ -74,9 +74,7 @@ class NexusWebSocketClient(
                 webSocket.send(pairReq.toString())
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                handleServerMessage(text)
-            }
+            override fun onMessage(webSocket: WebSocket, text: String) = handleServerMessage(text)
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 sessionToken = null
@@ -101,7 +99,7 @@ class NexusWebSocketClient(
                 val driverActive = obj["payload"]?.jsonObject?.get("driverActive")?.jsonPrimitive?.booleanOrNull ?: false
                 _telemetry.value = ConnectionTelemetry(
                     ConnectionStatus.CONNECTED,
-                    message = if (driverActive) "Connected (Xbox Virtual Driver)" else "Connected (Host Diagnostic Mode)",
+                    message = if (driverActive) "Connected (Xbox 360 Virtual Driver)" else "Connected (Host Diagnostic Mode)",
                     driverActiveOnHost = driverActive
                 )
                 onConnectedHaptic()
@@ -122,12 +120,15 @@ class NexusWebSocketClient(
     fun sendGamepadState(state: GamepadState) {
         val token = sessionToken ?: return
         val socket = ws ?: return
+        val now = System.currentTimeMillis()
+        // Zero-lag buttons; cap analog-only touch-move packets to ~70Hz to prevent Wi-Fi queue bloat
+        if (state.buttons == lastSentButtons && (now - lastSendMs) < 14L) return
+        lastSendMs = now
+        lastSentButtons = state.buttons
+
         val packet = buildJsonObject {
-            put("v", 1)
-            put("type", "input_state")
-            put("seq", seq.getAndIncrement())
-            put("ts", System.currentTimeMillis())
-            put("sessionToken", token)
+            put("v", 1); put("type", "input_state"); put("seq", seq.getAndIncrement())
+            put("ts", now); put("sessionToken", token)
             putJsonObject("payload") {
                 put("buttons", state.buttons)
                 put("lx", state.lx.coerceIn(-1f, 1f))
@@ -142,6 +143,7 @@ class NexusWebSocketClient(
     }
 
     fun sendNeutralAndDisconnect() {
+        lastSentButtons = -1
         sendGamepadState(GamepadState.NEUTRAL)
         disconnectInternal(sendPacket = true)
     }
@@ -151,11 +153,8 @@ class NexusWebSocketClient(
         heartbeatJob = scope.launch(Dispatchers.IO) {
             while (isActive && sessionToken != null) {
                 val hb = buildJsonObject {
-                    put("v", 1)
-                    put("type", "heartbeat")
-                    put("seq", seq.getAndIncrement())
-                    put("ts", System.currentTimeMillis())
-                    put("sessionToken", sessionToken)
+                    put("v", 1); put("type", "heartbeat"); put("seq", seq.getAndIncrement())
+                    put("ts", System.currentTimeMillis()); put("sessionToken", sessionToken)
                     putJsonObject("payload") {}
                 }
                 ws?.send(hb.toString())

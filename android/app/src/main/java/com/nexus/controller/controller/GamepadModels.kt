@@ -21,25 +21,19 @@ object XboxButtonMask {
 }
 
 @Serializable
-enum class ResponseCurve {
-    LINEAR,
-    EXPONENTIAL,
-    AGGRESSIVE,
-    PRECISION,
-    FPS_S_CURVE
-}
+enum class ResponseCurve { LINEAR, EXPONENTIAL, AGGRESSIVE, PRECISION, FPS_S_CURVE }
 
 @Serializable
 data class StickConfig(
-    val sensitivityPercent: Float = 100f,   // 1%..200%
-    val sensitivityXPercent: Float = 100f,  // Independent X
-    val sensitivityYPercent: Float = 100f,  // Independent Y
-    val innerDeadzone: Float = 0.08f,       // 0.0..0.50 (0%..50%)
-    val outerDeadzone: Float = 0.96f,       // 0.50..1.0
+    val sensitivityPercent: Float = 100f,
+    val sensitivityXPercent: Float = 100f,
+    val sensitivityYPercent: Float = 100f,
+    val innerDeadzone: Float = 0.08f,
+    val outerDeadzone: Float = 0.96f,
     val curve: ResponseCurve = ResponseCurve.LINEAR,
-    val smoothingFactor: Float = 0.15f,     // 0.0 (raw) .. 0.85 (smooth)
-    val springBackSpeed: Float = 0.35f,     // 0.05..1.0
-    val maxOutput: Float = 1.0f,            // 0.25..1.0
+    val smoothingFactor: Float = 0.12f,
+    val springBackSpeed: Float = 0.45f,
+    val maxOutput: Float = 1.0f,
     val invertX: Boolean = false,
     val invertY: Boolean = false
 )
@@ -78,28 +72,28 @@ data class ButtonMappingConfig(
 data class ControlPlacement(
     val xFraction: Float,
     val yFraction: Float,
-    val scale: Float = 1.0f,
-    val alpha: Float = 0.92f
+    val scale: Float = 1.0f
 )
 
 @Serializable
 data class ControllerLayoutConfig(
     val leftHanded: Boolean = false,
-    val globalAlpha: Float = 0.92f,
+    val globalAlpha: Float = 0.96f,
     val joystickScale: Float = 1.0f,
     val buttonScale: Float = 1.0f,
     val placements: Map<String, ControlPlacement> = defaultLandscapePlacements()
 ) {
     companion object {
         fun defaultLandscapePlacements(): Map<String, ControlPlacement> = mapOf(
-            "left_stick"  to ControlPlacement(0.16f, 0.42f, 1.0f),
-            "dpad"        to ControlPlacement(0.28f, 0.74f, 1.0f),
-            "right_stick" to ControlPlacement(0.72f, 0.74f, 1.0f),
-            "face_abxy"   to ControlPlacement(0.84f, 0.44f, 1.0f),
-            "lb"          to ControlPlacement(0.14f, 0.12f, 1.0f),
-            "lt"          to ControlPlacement(0.28f, 0.12f, 1.0f),
-            "rb"          to ControlPlacement(0.86f, 0.12f, 1.0f),
-            "rt"          to ControlPlacement(0.72f, 0.12f, 1.0f)
+            "lb"          to ControlPlacement(0.08f, 0.05f),
+            "lt"          to ControlPlacement(0.22f, 0.05f),
+            "rt"          to ControlPlacement(0.66f, 0.05f),
+            "rb"          to ControlPlacement(0.83f, 0.05f),
+            "left_stick"  to ControlPlacement(0.06f, 0.28f),
+            "dpad"        to ControlPlacement(0.24f, 0.56f),
+            "center"      to ControlPlacement(0.41f, 0.14f),
+            "right_stick" to ControlPlacement(0.58f, 0.54f),
+            "face_abxy"   to ControlPlacement(0.75f, 0.25f)
         )
     }
 }

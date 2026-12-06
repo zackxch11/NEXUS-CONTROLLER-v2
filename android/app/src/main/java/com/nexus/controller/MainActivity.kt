@@ -20,6 +20,7 @@ import com.nexus.controller.profiles.DefaultProfiles
 import com.nexus.controller.profiles.ProfilesScreen
 import com.nexus.controller.settings.AppSettings
 import com.nexus.controller.settings.SettingsScreen
+import com.nexus.controller.settings.VerticalSettingsHubScreen
 import com.nexus.controller.themes.NexusThemeId
 import com.nexus.controller.themes.NexusThemes
 import com.nexus.controller.themes.ThemeSelectorScreen
@@ -37,7 +38,7 @@ class MainActivity : ComponentActivity() {
         var allProfiles by mutableStateOf(DefaultProfiles.all())
         var currentProfile by mutableStateOf(allProfiles.first())
         var currentStyle by mutableStateOf(ControllerStyle.ELITE_3D)
-        var appSettings by mutableStateOf(AppSettings())
+        var appSettings by mutableStateOf(AppSettings(themeId = NexusThemeId.ROBOT_WHITE))
 
         wsClient = NexusWebSocketClient(
             scope = lifecycleScope,
@@ -61,13 +62,33 @@ class MainActivity : ComponentActivity() {
                     telemetry = telemetry,
                     btConnected = btConnected,
                     batteryPercent = batteryPct,
-                    isCharging = charging,
                     hapticEngine = hapticEngine,
+                    editLayoutMode = false,
                     onStateChanged = { state ->
                         if (btConnected) btClient.sendGamepadState(state)
                         wsClient.sendGamepadState(state)
                     },
-                    onOpenMenu = { screen = it }
+                    onOpenSettings = { screen = "hub" }
+                )
+                "edit_drag" -> GamepadScreen(
+                    profile = currentProfile,
+                    style = currentStyle,
+                    palette = palette,
+                    telemetry = telemetry,
+                    btConnected = btConnected,
+                    batteryPercent = batteryPct,
+                    hapticEngine = hapticEngine,
+                    editLayoutMode = true,
+                    onUpdateLayout = { currentProfile = currentProfile.copy(landscapeLayout = it) },
+                    onExitEditLayout = { screen = "gamepad" },
+                    onStateChanged = {},
+                    onOpenSettings = { screen = "hub" }
+                )
+                "hub" -> VerticalSettingsHubScreen(
+                    connectionSummary = if (btConnected) btStatus else "${telemetry.status} — ${telemetry.message}",
+                    palette = palette,
+                    onNavigate = { screen = it },
+                    onBack = { screen = "gamepad" }
                 )
                 "connect" -> ConnectionScreen(
                     telemetry = telemetry,
@@ -78,7 +99,7 @@ class MainActivity : ComponentActivity() {
                     onDisconnectWifi = { wsClient.sendNeutralAndDisconnect() },
                     onConnectBt = { btClient.connect(it) },
                     onDisconnectBt = { btClient.disconnect() },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
                 "layout" -> LayoutEditorScreen(
                     currentStyle = currentStyle,
@@ -86,27 +107,27 @@ class MainActivity : ComponentActivity() {
                     palette = palette,
                     onSelectStyle = { currentStyle = it },
                     onUpdate = { currentProfile = currentProfile.copy(landscapeLayout = it) },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
                 "mapping" -> ButtonMappingScreen(
                     mapping = currentProfile.mapping,
                     palette = palette,
                     onUpdate = { currentProfile = currentProfile.copy(mapping = it) },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
                 "calibration" -> CalibrationScreen(
                     leftStick = currentProfile.leftStick,
                     rightStick = currentProfile.rightStick,
                     palette = palette,
                     onSave = { l, r -> currentProfile = currentProfile.copy(leftStick = l, rightStick = r) },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
                 "haptics" -> HapticsSettingsScreen(
                     config = currentProfile.haptics,
                     engine = hapticEngine,
                     palette = palette,
                     onUpdate = { currentProfile = currentProfile.copy(haptics = it) },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
                 "profiles" -> ProfilesScreen(
                     profiles = allProfiles,
@@ -117,20 +138,20 @@ class MainActivity : ComponentActivity() {
                         val copy = src.copy(id = "custom_${System.currentTimeMillis()}", name = "${src.name} Copy")
                         allProfiles = allProfiles + copy
                     },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
                 "settings" -> SettingsScreen(
                     settings = appSettings,
                     palette = palette,
                     onUpdate = { appSettings = it },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
                 "themes" -> ThemeSelectorScreen(
                     currentTheme = appSettings.themeId,
                     customAccentArgb = appSettings.customAccentArgb,
                     palette = palette,
                     onSelectTheme = { t, argb -> appSettings = appSettings.copy(themeId = t, customAccentArgb = argb) },
-                    onBack = { screen = "gamepad" }
+                    onBack = { screen = "hub" }
                 )
             }
         }

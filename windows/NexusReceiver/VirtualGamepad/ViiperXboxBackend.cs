@@ -6,11 +6,6 @@ using NexusReceiver.Models;
 
 namespace NexusReceiver.VirtualGamepad;
 
-/// <summary>
-/// Free & open-source Windows Virtual Xbox 360 Controller backend powered by Alia5/VIIPER
-/// over signed usbip-win2. Connects to local VIIPER TCP API (127.0.0.1:3242), creates a
-/// virtual USB bus + Xbox 360 controller, and streams binary XInput state reports.
-/// </summary>
 public sealed class ViiperXboxBackend : IVirtualGamepadBackend
 {
     private readonly string _host;
@@ -40,21 +35,17 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
         {
             TryAutoStartLocalViiper();
 
-            // 1. Create USB bus
             string busResp = SendCommand("bus/create");
             using var busDoc = JsonDocument.Parse(busResp);
             _busId = busDoc.RootElement.TryGetProperty("busId", out var bProp) ? bProp.GetInt32() : 1;
 
-            // 2. Add Xbox 360 device on that bus
             string addResp = SendCommand($"bus/{_busId}/add {{\"type\":\"xbox360\"}}");
             using var devDoc = JsonDocument.Parse(addResp);
             _devId = devDoc.RootElement.TryGetProperty("devId", out var dProp)
                 ? dProp.GetString() ?? "1"
                 : (devDoc.RootElement.TryGetProperty("id", out var iProp) ? iProp.ToString() : "1");
 
-            // 3. Open persistent binary control stream
-            _streamClient = new TcpClient();
-            _streamClient.NoDelay = true;
+            _streamClient = new TcpClient { NoDelay = true };
             _streamClient.Connect(_host, _apiPort);
             _stream = _streamClient.GetStream();
             byte[] handshake = Encoding.UTF8.GetBytes($"bus/{_busId}/{_devId}\0");
@@ -62,13 +53,13 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
             _stream.Flush();
 
             IsConnected = true;
-            StatusMessage = $"Virtual Xbox 360 Active via VIIPER (Bus {_busId}, Dev {_devId})";
+            StatusMessage = $"Virtual Xbox 360 Active (Bus {_busId}, Dev {_devId})";
             ResetNeutral();
             return true;
         }
         catch (Exception ex)
         {
-            StatusMessage = $"VIIPER not running ({ex.Message}). Install usbip-win2 + run viiper.exe for free Xbox 360 emulation.";
+            StatusMessage = $"VIIPER not running ({ex.Message}).";
             Disconnect();
             return false;
         }
@@ -83,7 +74,7 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
         _managedServer = Process.Start(new ProcessStartInfo
         {
             FileName = localExe,
-            Arguments = "server --api.auto-attach-local-client=true",
+            Arguments = "server --no-tray --api.auto-attach-local-client=true",
             CreateNoWindow = true,
             UseShellExecute = false
         });
@@ -103,9 +94,7 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
 
     private string SendCommand(string command)
     {
-        using var client = new TcpClient();
-        client.ReceiveTimeout = 1500;
-        client.SendTimeout = 1500;
+        using var client = new TcpClient { ReceiveTimeout = 1500, SendTimeout = 1500 };
         client.Connect(_host, _apiPort);
         using var ns = client.GetStream();
         byte[] req = Encoding.UTF8.GetBytes(command + "\0");
@@ -118,11 +107,7 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
         while ((read = ns.Read(buf, 0, buf.Length)) > 0)
         {
             int nul = Array.IndexOf(buf, (byte)0, 0, read);
-            if (nul >= 0)
-            {
-                ms.Write(buf, 0, nul);
-                break;
-            }
+            if (nul >= 0) { ms.Write(buf, 0, nul); break; }
             ms.Write(buf, 0, read);
         }
         return Encoding.UTF8.GetString(ms.ToArray());
@@ -133,10 +118,10 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
         if (!IsConnected || _stream is null) return false;
         if (!state.IsValid()) { ResetNeutral(); return false; }
 
-        // Pack 12-byte little-endian Xbox 360 state report:
-        // uint16 buttons, uint8 lt, uint8 rt, int16 lx, int16 ly, int16 rx, int16 ry
-        byte[] report = new byte[12];
-        ushort btns = (ushort)(state.Buttons & 0xF7FF);
+        // VIIPER Xbox360Input wire layout (14 bytes, little-endian):
+        // uint32 buttons (4), uint8 lt (1), uint8 rt (1), int16 lx (2), int16 ly (2), int16 rx (2), int16 ry (2)
+        byte[] report = new byte[14];
+        uint btns = (uint)(state.Buttons & 0xF7FF);
         byte lt = (byte)Math.Round(Math.Clamp(state.LeftTrigger, 0f, 1f) * 255f);
         byte rt = (byte)Math.Round(Math.Clamp(state.RightTrigger, 0f, 1f) * 255f);
         short lx = FloatToShort(state.LeftX);
@@ -144,26 +129,18 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
         short rx = FloatToShort(state.RightX);
         short ry = FloatToShort(state.RightY);
 
-        BitConverter.TryWriteBytes(report.AsSpan(0, 2), btns);
-        report[2] = lt;
-        report[3] = rt;
-        BitConverter.TryWriteBytes(report.AsSpan(4, 2), lx);
-        BitConverter.TryWriteBytes(report.AsSpan(6, 2), ly);
-        BitConverter.TryWriteBytes(report.AsSpan(8, 2), rx);
-        BitConverter.TryWriteBytes(report.AsSpan(10, 2), ry);
+        BitConverter.TryWriteBytes(report.AsSpan(0, 4), btns);
+        report[4] = lt;
+        report[5] = rt;
+        BitConverter.TryWriteBytes(report.AsSpan(6, 2), lx);
+        BitConverter.TryWriteBytes(report.AsSpan(8, 2), ly);
+        BitConverter.TryWriteBytes(report.AsSpan(10, 2), rx);
+        BitConverter.TryWriteBytes(report.AsSpan(12, 2), ry);
 
         lock (_sync)
         {
-            try
-            {
-                _stream.Write(report, 0, report.Length);
-                return true;
-            }
-            catch
-            {
-                IsConnected = false;
-                return false;
-            }
+            try { _stream.Write(report, 0, report.Length); return true; }
+            catch { IsConnected = false; return false; }
         }
     }
 
@@ -173,10 +150,7 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
         return c >= 0f ? (short)Math.Round(c * 32767f) : (short)Math.Round(c * 32768f);
     }
 
-    public void ResetNeutral()
-    {
-        if (IsConnected) SubmitState(GamepadInputState.Neutral);
-    }
+    public void ResetNeutral() { if (IsConnected) SubmitState(GamepadInputState.Neutral); }
 
     public void Disconnect()
     {
@@ -190,11 +164,7 @@ public sealed class ViiperXboxBackend : IVirtualGamepadBackend
         try { _streamClient?.Dispose(); } catch { }
         _stream = null;
         _streamClient = null;
-        try
-        {
-            if (_managedServer is { HasExited: false }) _managedServer.Kill(true);
-        }
-        catch { }
+        try { if (_managedServer is { HasExited: false }) _managedServer.Kill(true); } catch { }
     }
 
     public void Dispose() => Disconnect();

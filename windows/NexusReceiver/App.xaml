@@ -4,13 +4,30 @@
              StartupUri="MainWindow.xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <SolidColorBrush x:Key="NexusBg" Color="#0B0F17"/>
-        <SolidColorBrush x:Key="NexusSurface" Color="#121926"/>
-        <SolidColorBrush x:Key="NexusCard" Color="#182235"/>
-        <SolidColorBrush x:Key="NexusBorder" Color="#263650"/>
+        <SolidColorBrush x:Key="NexusBg" Color="#080B12"/>
+        <SolidColorBrush x:Key="NexusSurface" Color="#0F1522"/>
+        <SolidColorBrush x:Key="NexusCard" Color="#151E30"/>
+        <SolidColorBrush x:Key="NexusBorder" Color="#24344F"/>
         <SolidColorBrush x:Key="NexusCyan" Color="#00E5FF"/>
         <SolidColorBrush x:Key="NexusIce" Color="#7CEBFF"/>
-        <SolidColorBrush x:Key="NexusText" Color="#F0F6FC"/>
-        <SolidColorBrush x:Key="NexusMuted" Color="#8EA0B8"/>
+        <SolidColorBrush x:Key="NexusText" Color="#F3F7FC"/>
+        <SolidColorBrush x:Key="NexusMuted" Color="#8A9BB5"/>
+        <Style TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Application.Resources>
 </Application>

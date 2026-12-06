@@ -12,15 +12,22 @@ namespace NexusReceiver.Dashboard;
 public partial class DashboardView : System.Windows.Controls.UserControl
 {
     private NexusWebSocketServer? _server;
+    private BluetoothReceiverServer? _btServer;
     private PairingSecurityService? _security;
     private IVirtualGamepadBackend? _backend;
     private string _lanIp = "127.0.0.1";
 
     public DashboardView() => InitializeComponent();
 
-    public void Bind(NexusWebSocketServer server, PairingSecurityService security, IVirtualGamepadBackend backend, DriverHealthReport report)
+    public void Bind(
+        NexusWebSocketServer server,
+        BluetoothReceiverServer btServer,
+        PairingSecurityService security,
+        IVirtualGamepadBackend backend,
+        DriverHealthReport report)
     {
         _server = server;
+        _btServer = btServer;
         _security = security;
         _backend = backend;
         _lanIp = LanNetworkUtils.DetectPrimaryLanIp();
@@ -29,6 +36,15 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         TxtDriverBanner.Text = report.Summary;
         TxtVirtualController.Text = $"Backend: {backend.DisplayName}\n{backend.StatusMessage}";
         RefreshPairingUi();
+        RefreshBtPorts();
+    }
+
+    private void RefreshBtPorts()
+    {
+        CmbBtPorts.Items.Clear();
+        foreach (var p in BluetoothReceiverServer.ListAvailableComPorts())
+            CmbBtPorts.Items.Add(p);
+        if (CmbBtPorts.Items.Count > 0) CmbBtPorts.SelectedIndex = 0;
     }
 
     private void RefreshPairingUi()
@@ -74,18 +90,51 @@ public partial class DashboardView : System.Windows.Controls.UserControl
         if (_server.IsRunning)
         {
             _server.Stop();
-            BtnToggleServer.Content = "Start Receiver";
+            BtnToggleServer.Content = "Start Wi-Fi";
         }
         else
         {
             _server.Start(_lanIp, 47890);
-            BtnToggleServer.Content = "Stop Receiver";
+            BtnToggleServer.Content = "Stop Wi-Fi";
+        }
+    }
+
+    private void RefreshBt_Click(object sender, RoutedEventArgs e) => RefreshBtPorts();
+
+    private void ToggleBt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_btServer is null) return;
+        if (_btServer.IsRunning)
+        {
+            _btServer.Stop();
+            BtnToggleBt.Content = "Start Bluetooth";
+            TxtBtStatus.Text = "Bluetooth: Stopped";
+        }
+        else
+        {
+            string? port = CmbBtPorts.SelectedItem as string;
+            if (string.IsNullOrEmpty(port))
+            {
+                TxtBtStatus.Text = "Bluetooth: No COM port found (Add an Incoming COM port in Windows Bluetooth settings)";
+                return;
+            }
+            try
+            {
+                _btServer.Start(port);
+                BtnToggleBt.Content = "Stop Bluetooth";
+                TxtBtStatus.Text = $"Bluetooth: Listening on {port}";
+            }
+            catch (Exception ex)
+            {
+                TxtBtStatus.Text = $"Bluetooth error: {ex.Message}";
+            }
         }
     }
 
     private async void Disconnect_Click(object sender, RoutedEventArgs e)
     {
         if (_server is not null) await _server.DisconnectClientAsync();
+        _btServer?.Stop();
     }
 
     private void RegenPin_Click(object sender, RoutedEventArgs e)
